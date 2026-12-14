@@ -155,7 +155,7 @@ var BATCH_KEYS = ["batch1","batch2","batch3"];
 var BATCH_COLORS = ["#C0392B","#1F618D","#1E8449"];
 
 function emptyBatch() {
-  return {name:"",qty:"",start:"",end:"",upper:"",lower:"",ingredient:"",seal:"",vacuum:"",machineTime:"",notes:""};
+  return {name:"",qty:"",start:"",end:"",upper:"",lower:"",ingredient:"",seal:"",vacuum:"",gutsume:"",gutsumeEnd:"",machineTime:"",notes:""};
 }
 function emptyForm() {
   return {author:"",date:"",batch1:emptyBatch(),batch2:emptyBatch(),batch3:emptyBatch(),semiProduct:"",
@@ -167,13 +167,13 @@ function emptyForm() {
 
 // ─── CSV ───────────────────────────────────────────────────────
 var CSV_H = ["製造日","記入者","保存日時",
-  "１釜目_品名","１釜目_製造数","１釜目_開始","１釜目_終了","１釜目_上担当","１釜目_下担当","１釜目_具材担当","１釜目_シール担当","１釜目_真空機担当","１釜目_具詰充填機稼働時間","１釜目_備考",
-  "２釜目_品名","２釜目_製造数","２釜目_開始","２釜目_終了","２釜目_上担当","２釜目_下担当","２釜目_具材担当","２釜目_シール担当","２釜目_真空機担当","２釜目_具詰充填機稼働時間","２釜目_備考",
-  "３釜目_品名","３釜目_製造数","３釜目_開始","３釜目_終了","３釜目_上担当","３釜目_下担当","３釜目_具材担当","３釜目_シール担当","３釜目_真空機担当","３釜目_具詰充填機稼働時間","３釜目_備考",
+  "１釜目_品名","１釜目_製造数","１釜目_開始","１釜目_終了","１釜目_上担当","１釜目_下担当","１釜目_具材担当","１釜目_シール担当","１釜目_真空機担当","１釜目_具詰担当","１釜目_具詰終了時間","１釜目_具詰充填機稼働時間","１釜目_備考",
+  "２釜目_品名","２釜目_製造数","２釜目_開始","２釜目_終了","２釜目_上担当","２釜目_下担当","２釜目_具材担当","２釜目_シール担当","２釜目_真空機担当","２釜目_具詰担当","２釜目_具詰終了時間","２釜目_具詰充填機稼働時間","２釜目_備考",
+  "３釜目_品名","３釜目_製造数","３釜目_開始","３釜目_終了","３釜目_上担当","３釜目_下担当","３釜目_具材担当","３釜目_シール担当","３釜目_真空機担当","３釜目_具詰担当","３釜目_具詰終了時間","３釜目_具詰充填機稼働時間","３釜目_備考",
   "半製品","その他"];
 
 function batchCSV(b) {
-  return [b.name,b.qty,b.start,b.end,b.upper||"",b.lower||"",b.ingredient||"",b.seal||"",b.vacuum||"",b.machineTime||"",b.notes];
+  return [b.name,b.qty,b.start,b.end,b.upper||"",b.lower||"",b.ingredient||"",b.seal||"",b.vacuum||"",b.gutsume||"",b.gutsumeEnd||"",b.machineTime||"",b.notes];
 }
 function toCSV(records) {
   var rows = records.map(function(r) {
@@ -190,7 +190,7 @@ function dlCSV(records) {
   a.click(); URL.revokeObjectURL(url);
 }
 function dlTemplate() {
-  var ex = '"2026-04-22","山田太郎","","製品A","150kg","08:00","10:00","養父","日高","養父","日高","養父","08:00","異常なし","","","","","","","","","","","","","","","","","","","","","",""';
+  var ex = '"2026-04-22","山田太郎","","製品A","150kg","08:00","10:00","養父","日高","養父","日高","養父","","","08:00","異常なし","","","","","","","","","","","","","","","","","","","","","","","","","","","",""';
   var blob = new Blob(["\uFEFF"+CSV_H.join(",")+"\n"+ex],{type:"text/csv;charset=utf-8;"});
   var url = URL.createObjectURL(blob);
   var a = document.createElement("a");
@@ -217,9 +217,9 @@ function parseCSV(text) {
       id: Date.now().toString()+"_"+i,
       savedAt: obj["保存日時"]||new Date().toISOString(),
       date:obj["製造日"], author:obj["記入者"]||"",
-      batch1:{name:obj["１釜目_品名"]||"",qty:obj["１釜目_製造数"]||"",start:obj["１釜目_開始"]||"",end:obj["１釜目_終了"]||"",upper:obj["１釜目_上担当"]||"",lower:obj["１釜目_下担当"]||"",ingredient:obj["１釜目_具材担当"]||"",seal:obj["１釜目_シール担当"]||"",vacuum:obj["１釜目_真空機担当"]||"",machineTime:obj["１釜目_具詰充填機稼働時間"]||"",notes:obj["１釜目_備考"]||""},
-      batch2:{name:obj["２釜目_品名"]||"",qty:obj["２釜目_製造数"]||"",start:obj["２釜目_開始"]||"",end:obj["２釜目_終了"]||"",upper:obj["２釜目_上担当"]||"",lower:obj["２釜目_下担当"]||"",ingredient:obj["２釜目_具材担当"]||"",seal:obj["２釜目_シール担当"]||"",vacuum:obj["２釜目_真空機担当"]||"",machineTime:obj["２釜目_具詰充填機稼働時間"]||"",notes:obj["２釜目_備考"]||""},
-      batch3:{name:obj["３釜目_品名"]||"",qty:obj["３釜目_製造数"]||"",start:obj["３釜目_開始"]||"",end:obj["３釜目_終了"]||"",upper:obj["３釜目_上担当"]||"",lower:obj["３釜目_下担当"]||"",ingredient:obj["３釜目_具材担当"]||"",seal:obj["３釜目_シール担当"]||"",vacuum:obj["３釜目_真空機担当"]||"",machineTime:obj["３釜目_具詰充填機稼働時間"]||"",notes:obj["３釜目_備考"]||""},
+      batch1:{name:obj["１釜目_品名"]||"",qty:obj["１釜目_製造数"]||"",start:obj["１釜目_開始"]||"",end:obj["１釜目_終了"]||"",upper:obj["１釜目_上担当"]||"",lower:obj["１釜目_下担当"]||"",ingredient:obj["１釜目_具材担当"]||"",seal:obj["１釜目_シール担当"]||"",vacuum:obj["１釜目_真空機担当"]||"",gutsume:obj["１釜目_具詰担当"]||"",gutsumeEnd:obj["１釜目_具詰終了時間"]||"",machineTime:obj["１釜目_具詰充填機稼働時間"]||"",notes:obj["１釜目_備考"]||""},
+      batch2:{name:obj["２釜目_品名"]||"",qty:obj["２釜目_製造数"]||"",start:obj["２釜目_開始"]||"",end:obj["２釜目_終了"]||"",upper:obj["２釜目_上担当"]||"",lower:obj["２釜目_下担当"]||"",ingredient:obj["２釜目_具材担当"]||"",seal:obj["２釜目_シール担当"]||"",vacuum:obj["２釜目_真空機担当"]||"",gutsume:obj["２釜目_具詰担当"]||"",gutsumeEnd:obj["２釜目_具詰終了時間"]||"",machineTime:obj["２釜目_具詰充填機稼働時間"]||"",notes:obj["２釜目_備考"]||""},
+      batch3:{name:obj["３釜目_品名"]||"",qty:obj["３釜目_製造数"]||"",start:obj["３釜目_開始"]||"",end:obj["３釜目_終了"]||"",upper:obj["３釜目_上担当"]||"",lower:obj["３釜目_下担当"]||"",ingredient:obj["３釜目_具材担当"]||"",seal:obj["３釜目_シール担当"]||"",vacuum:obj["３釜目_真空機担当"]||"",gutsume:obj["３釜目_具詰担当"]||"",gutsumeEnd:obj["３釜目_具詰終了時間"]||"",machineTime:obj["３釜目_具詰充填機稼働時間"]||"",notes:obj["３釜目_備考"]||""},
       semiProduct:obj["半製品"]||"", otherNotes:obj["その他"]||""
     });
   }
@@ -553,6 +553,8 @@ function buildForm() {
           fld("具材担当者",stf(key,"ingredient")),
           fld("シール担当者",stf(key,"seal")),
           fld("真空機担当者",stf(key,"vacuum")),
+          fld("具詰担当者",stf(key,"gutsume")),
+          fld("具詰終了時間",inp(key,"gutsumeEnd","time","")),
           fld("具詰充填機稼働時間",inp(key,"machineTime","time",""))
         ])
       ]),
@@ -644,7 +646,7 @@ function buildPreview() {
       el("table",{className:"i-pv-table"},[el("tbody",null,[
         pvRow("品名",b.name),pvRow("製造数",b.qty),pvRow("開始時間",b.start),pvRow("終了時間",b.end),
         pvRow("上担当者",b.upper),pvRow("下担当者",b.lower),pvRow("具材担当者",b.ingredient),
-        pvRow("シール担当者",b.seal),pvRow("真空機担当者",b.vacuum),pvRow("具詰充填機稼働時間",b.machineTime),
+        pvRow("シール担当者",b.seal),pvRow("真空機担当者",b.vacuum),pvRow("具詰担当者",b.gutsume),pvRow("具詰終了時間",b.gutsumeEnd),pvRow("具詰充填機稼働時間",b.machineTime),
         pvRow("気が付いた点",b.notes)
       ])])
     ]);
@@ -899,7 +901,7 @@ function buildDetail() {
         el("tbody",null,[
           dRow("品名",b.name),dRow("製造数",b.qty),dRow("開始時間",b.start),dRow("終了時間",b.end),
           dRow("上担当者",b.upper),dRow("下担当者",b.lower),dRow("具材担当者",b.ingredient),
-          dRow("シール担当者",b.seal),dRow("真空機担当者",b.vacuum),dRow("具詰充填機稼働時間",b.machineTime),
+          dRow("シール担当者",b.seal),dRow("真空機担当者",b.vacuum),dRow("具詰担当者",b.gutsume),dRow("具詰終了時間",b.gutsumeEnd),dRow("具詰充填機稼働時間",b.machineTime),
           dRow("気が付いた点",b.notes)
         ])
       ])
