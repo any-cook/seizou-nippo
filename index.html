@@ -106,7 +106,8 @@ input,textarea,select,button { font-family:inherit; }
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
-import { getFirestore, collection, addDoc, getDocs, doc, setDoc, deleteDoc, query, orderBy } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, getDocs, getDoc, doc, setDoc, deleteDoc, query, orderBy } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
 
 // Firebase初期化
 var firebaseConfig = {
@@ -119,7 +120,18 @@ var firebaseConfig = {
 };
 var app = initializeApp(firebaseConfig);
 var db = getFirestore(app);
+var auth = getAuth(app);
 var COL = "nippo";
+
+/* ★Firestoreルール（Firebaseコンソール > Firestore > ルール）★
+   ログイン済みユーザーのみ読み書き可・期限なし:
+   rules_version = '2';
+   service cloud.firestore {
+     match /databases/{database}/documents {
+       match /{document=**} { allow read, write: if request.auth != null; }
+     }
+   }
+*/
 
 // Firestore操作
 async function fbLoad() {
@@ -148,8 +160,17 @@ async function fbDelete(id) {
   await deleteDoc(doc(db, COL, id));
 }
 
+// 担当者名簿（settings/master）
+async function fbLoadMaster() {
+  var d = await getDoc(doc(db, "settings", "master"));
+  return d.exists() ? d.data() : null;
+}
+async function fbSaveMaster(m) {
+  await setDoc(doc(db, "settings", "master"), m);
+}
+
 // ─── 定数 ──────────────────────────────────────────────────────
-var APP_PASS = "anycook8299";
+var DEFAULT_STAFF = ["養父","日高"];
 var BATCH_LABELS = ["１釜目","２釜目","３釜目"];
 var BATCH_KEYS = ["batch1","batch2","batch3"];
 var BATCH_COLORS = ["#C0392B","#1F618D","#1E8449"];
@@ -453,9 +474,10 @@ function showMsg(container, text, isOk, ms) {
 }
 
 // ─── State ─────────────────────────────────────────────────────
-var _loggedIn = sessionStorage.getItem("nippo_auth") === "1";
 var S = {
-  page: _loggedIn ? "main" : "login",
+  page: "boot",
+  master: {staff: DEFAULT_STAFF.slice()},
+  showStaff:false, adminView:"list", calMonth:"", draftPending:false,
   mode:"input", form:emptyForm(),
   formPage:"form", submitted:null,
   records:[], detail:null,
@@ -467,8 +489,10 @@ var S = {
 function render() {
   var app = document.getElementById("app");
   app.innerHTML = "";
+  if (S.page==="boot") { app.appendChild(el("div",{style:{textAlign:"center",padding:"100px 20px",color:"#8B6A3E",fontSize:"16px"}},"読み込み中…")); return; }
   if (S.page==="login") { app.appendChild(buildLogin()); return; }
   if (S.showImport) { app.appendChild(buildImportModal()); }
+  if (S.showStaff) { app.appendChild(buildStaffModal()); }
   var w = document.createElement("div");
   w.appendChild(buildTabBar());
   if (S.mode==="input") {
@@ -482,12 +506,23 @@ function render() {
 // ─── Login ─────────────────────────────────────────────────────
 function buildLogin() {
   var msgArea = el("div");
-  var passInput = el("input",{className:"login-input",type:"password",placeholder:"パスワードを入力"});
+  var mailInput = el("input",{className:"login-input",type:"email",placeholder:"メールアドレス",autocomplete:"username"});
+  var passInput = el("input",{className:"login-input",type:"password",placeholder:"パスワード",autocomplete:"current-password",style:{marginTop:"10px"}});
   var btn = el("button",{className:"login-btn"},"ログイン →");
   btn.addEventListener("click",function() {
-    if (passInput.value.trim()!==APP_PASS) { showMsg(msgArea,"パスワードが違います",false); passInput.value=""; return; }
-    sessionStorage.setItem("nippo_auth","1");
-    S.page="main"; render(); loadRecords();
+    var mail=mailInput.value.trim(), pass=passInput.value;
+    if (!mail||!pass) { showMsg(msgArea,"メールアドレスとパスワードを入力してください",false); return; }
+    btn.disabled=true; btn.textContent="ログイン中…";
+    signInWithEmailAndPassword(auth,mail,pass).catch(function(e){
+      var code=e&&e.code||"";
+      var t=(code==="auth/invalid-credential"||code==="auth/wrong-password"||code==="auth/user-not-found"||code==="auth/invalid-email")
+        ? "メールアドレスまたはパスワードが違います"
+        : code==="auth/too-many-requests" ? "試行回数が多すぎます。しばらく待ってからやり直してください"
+        : "ログインに失敗しました: "+(e.message||code);
+      showMsg(msgArea,t,false); passInput.value="";
+      btn.disabled=false; btn.textContent="ログイン →";
+    });
+    // 成功時は onAuthStateChanged が画面を切り替える
   });
   passInput.addEventListener("keydown",function(e){ if(e.key==="Enter") btn.click(); });
   return el("div",{className:"login-root"},[
@@ -495,11 +530,11 @@ function buildLogin() {
       el("div",{style:{textAlign:"center",marginBottom:"24px"}},[
         el("div",{style:{fontSize:"48px",marginBottom:"8px"}},"📋"),
         el("h1",{style:{fontSize:"22px",fontWeight:"700",color:"#1A1208",marginBottom:"6px"}},"製造日報システム"),
-        el("p",{style:{color:"#8B6A3E",fontSize:"13px"}},"パスワードを入力してログインしてください")
+        el("p",{style:{color:"#8B6A3E",fontSize:"13px"}},"メールアドレスとパスワードでログインしてください")
       ]),
       el("div",{className:"login-card"},[
-        el("label",{style:{display:"block",fontSize:"18px",fontWeight:"700",color:"#222",marginBottom:"8px"}},"パスワード"),
-        passInput, msgArea, btn
+        el("label",{style:{display:"block",fontSize:"18px",fontWeight:"700",color:"#222",marginBottom:"8px"}},"ログイン"),
+        mailInput, passInput, msgArea, btn
       ])
     ])
   ]);
@@ -512,8 +547,180 @@ function buildTabBar() {
   var lb = el("button",{className:"tab-logout no-print"},"🔓 ログアウト");
   ib.addEventListener("click",function(){ S.mode="input"; S.formPage="form"; render(); });
   ab.addEventListener("click",function(){ S.mode="admin"; S.detail=null; render(); loadRecords(); });
-  lb.addEventListener("click",function(){ sessionStorage.removeItem("nippo_auth"); S.page="login"; S.records=[]; render(); });
+  lb.addEventListener("click",function(){ signOut(auth); });
   return el("div",{className:"tab-bar no-print"},[el("div",{className:"tab-logo"},"📋 製造日報システム"),ib,ab,lb]);
+}
+
+// ─── 下書き（端末内に自動保存） ─────────────────────────────────
+var DRAFT_KEY = "nippo_draft_v1";
+var _lastDraft = "", _draftTimer = null;
+function isFormEmpty() { return JSON.stringify(S.form)===JSON.stringify(emptyForm()); }
+function getDraft() {
+  try { var t=localStorage.getItem(DRAFT_KEY); return t?JSON.parse(t):null; } catch(e) { return null; }
+}
+function clearDraft() {
+  try { localStorage.removeItem(DRAFT_KEY); } catch(e) {}
+  _lastDraft = "";
+}
+function saveDraftSoon() {
+  if (S.page!=="main"||S.mode!=="input"||S.formPage!=="form"||S.editMode||S.draftPending) return;
+  clearTimeout(_draftTimer);
+  _draftTimer = setTimeout(function(){
+    try {
+      if (isFormEmpty()) { localStorage.removeItem(DRAFT_KEY); _lastDraft=""; return; }
+      var txt = JSON.stringify(S.form);
+      if (txt===_lastDraft) return;
+      try {
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({savedAt:new Date().toISOString(), form:S.form}));
+      } catch(e) { // 容量超過のときは写真を除いて保存
+        var f2 = JSON.parse(txt); f2.wbImage="";
+        (f2.extraItems||[]).forEach(function(x){ x.image=""; });
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({savedAt:new Date().toISOString(), form:f2, noImages:true}));
+      }
+      _lastDraft = txt;
+    } catch(e) {}
+  }, 600);
+}
+
+// ─── 前回の日報から品名・担当者をコピー ──────────────────────────
+function copyFromPrevious() {
+  var hasInput = BATCH_KEYS.some(function(k){ var b=S.form[k]; return b.name||b.upper||b.lower||b.ingredient||b.seal||b.vacuum||b.gutsume; });
+  if (hasInput && !confirm("入力済みの品名・担当者を上書きします。よろしいですか？")) return;
+  function go(recs) {
+    var list = recs.filter(function(r){ return r.date; }).sort(function(a,b){
+      return (b.date+(b.savedAt||"")).localeCompare(a.date+(a.savedAt||""));
+    });
+    if (list.length===0) { alert("コピーできる日報がありません"); return; }
+    var src = list[0];
+    BATCH_KEYS.forEach(function(k){
+      var sb = src[k]||{}, nb = emptyBatch();
+      ["name","upper","lower","ingredient","seal","vacuum","gutsume"].forEach(function(f){ nb[f]=sb[f]||""; });
+      S.form[k] = nb;
+    });
+    render();
+    var c=document.querySelector(".i-container");
+    if (c) showMsg(c,"✅ "+src.date+" の日報から品名・担当者をコピーしました（製造数・時間・メモは入力してください）",true,7000);
+  }
+  if (S.records.length>0) go(S.records);
+  else fbLoad().then(function(d){ S.records=d; go(d); }).catch(function(e){ alert("読み込み失敗: "+e.message); });
+}
+
+// ─── 担当者名簿の編集モーダル ───────────────────────────────────
+function buildStaffModal() {
+  var list = S.master.staff.slice();
+  var box = el("div");
+  var msg = el("div");
+  function draw() {
+    box.innerHTML = "";
+    if (list.length===0) box.appendChild(el("div",{style:{color:"#999",fontSize:"13px",padding:"8px 0"}},"（名簿が空です）"));
+    list.forEach(function(n,i){
+      var row = el("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"8px 10px",borderBottom:"1px solid #eee",fontSize:"15px"}},[el("span",null,n)]);
+      var del = el("button",{style:{padding:"3px 10px",background:"#fdecea",color:"#c62828",border:"1px solid #e57373",borderRadius:"6px",cursor:"pointer",fontSize:"12px"}},"削除");
+      del.addEventListener("click",function(){ list.splice(i,1); draw(); });
+      row.appendChild(del); box.appendChild(row);
+    });
+  }
+  draw();
+  var addI = el("input",{className:"login-input",type:"text",placeholder:"氏名を入力",style:{flex:"1",margin:"0"}});
+  var addB = el("button",{style:{padding:"0 16px",background:"#1E3A5F",color:"#fff",border:"none",borderRadius:"8px",cursor:"pointer",fontWeight:"700",fontSize:"14px"}},"追加");
+  function add() {
+    var n = addI.value.trim();
+    if (!n) return;
+    if (n==="その他") { showMsg(msg,"「その他」は予約語のため使えません",false,3000); return; }
+    if (list.indexOf(n)>=0) { showMsg(msg,"すでに登録されています",false,3000); return; }
+    list.push(n); addI.value=""; draw(); addI.focus();
+  }
+  addB.addEventListener("click",add);
+  addI.addEventListener("keydown",function(e){ if(e.key==="Enter"){ e.preventDefault(); add(); } });
+  var cancel = el("button",{style:{flex:"1",padding:"10px 0",background:"transparent",border:"1.5px solid #ccc",borderRadius:"8px",cursor:"pointer",fontSize:"13px"}},"キャンセル");
+  cancel.addEventListener("click",function(){ S.showStaff=false; render(); });
+  var save = el("button",{style:{flex:"1",padding:"10px 0",background:"#1b5e20",color:"#fff",border:"none",borderRadius:"8px",cursor:"pointer",fontSize:"13px",fontWeight:"700"}},"保存する");
+  save.addEventListener("click",function(){
+    save.disabled=true; save.textContent="保存中…";
+    fbSaveMaster({staff:list, updatedAt:new Date().toISOString()}).then(function(){
+      S.master.staff=list; S.showStaff=false; render();
+    }).catch(function(e){
+      showMsg(msg,"保存失敗: "+e.message,false); save.disabled=false; save.textContent="保存する";
+    });
+  });
+  return el("div",{className:"modal-overlay"},[
+    el("div",{className:"modal-box"},[
+      el("h2",{style:{margin:"0 0 8px",fontSize:"18px",color:"#0D1B2A"}},"👥 担当者名簿"),
+      el("p",{style:{fontSize:"13px",color:"#5B7A99",marginBottom:"12px"}},"日報の「記入者」と各担当者のプルダウンに表示される名前です"),
+      msg, box,
+      el("div",{style:{display:"flex",gap:"8px",margin:"14px 0"}},[addI,addB]),
+      el("div",{style:{display:"flex",gap:"8px"}},[cancel,save])
+    ])
+  ]);
+}
+
+// ─── カレンダー表示（記入状況） ─────────────────────────────────
+function todayStr() {
+  var d=new Date();
+  return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2);
+}
+function buildCalendar() {
+  var ym = S.calMonth || todayStr().slice(0,7);
+  var y = parseInt(ym.slice(0,4),10), m = parseInt(ym.slice(5,7),10);
+  var daysInMonth = new Date(y,m,0).getDate();
+  var startDow = new Date(y,m-1,1).getDay();
+  var today = todayStr();
+  var byDate = {};
+  S.records.forEach(function(r){ if(r.date){ (byDate[r.date]=byDate[r.date]||[]).push(r); } });
+  function pad(n){ return ("0"+n).slice(-2); }
+  function shift(delta){
+    var d=new Date(y,m-1+delta,1);
+    S.calMonth=d.getFullYear()+"-"+pad(d.getMonth()+1); render();
+  }
+  var done=0, missing=0;
+  var grid = el("div",{style:{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:"4px"}});
+  ["日","月","火","水","木","金","土"].forEach(function(w,i){
+    grid.appendChild(el("div",{style:{textAlign:"center",fontSize:"12px",fontWeight:"700",padding:"4px 0",color:i===0?"#c62828":i===6?"#1565c0":"#5B7A99"}},w));
+  });
+  for (var i=0;i<startDow;i++) grid.appendChild(el("div"));
+  for (var d=1; d<=daysInMonth; d++) {
+    (function(d){
+      var ds = y+"-"+pad(m)+"-"+pad(d);
+      var dow = new Date(y,m-1,d).getDay();
+      var recs = byDate[ds]||[];
+      var isPast = ds<=today;
+      var isMissing = recs.length===0 && isPast && dow!==0; // 日曜は休みとして扱う
+      if (recs.length>0) done++; else if (isMissing && ds<today) missing++;
+      var bg = recs.length>0 ? "#E8F5E9" : isMissing ? "#FFF3E0" : "#fafafa";
+      var cell = el("div",{style:{minHeight:"64px",padding:"4px 6px",borderRadius:"8px",border:ds===today?"2px solid #D4622A":"1px solid #dde6f0",background:bg,cursor:(recs.length>0||isPast)?"pointer":"default",fontSize:"12px",overflow:"hidden"}});
+      cell.appendChild(el("div",{style:{fontWeight:"700",color:dow===0?"#c62828":dow===6?"#1565c0":"#333"}},String(d)));
+      if (recs.length>0) {
+        var names=[]; recs.forEach(function(r){ BATCH_KEYS.forEach(function(k){ if(r[k]&&r[k].name&&names.indexOf(r[k].name)<0) names.push(r[k].name); }); });
+        cell.appendChild(el("div",{style:{color:"#2e7d32",fontWeight:"700",marginTop:"2px"}},"✅ "+recs.length+"件"));
+        cell.appendChild(el("div",{style:{color:"#555",fontSize:"11px",lineHeight:"1.3"}},names.slice(0,2).join("・")));
+      } else if (isMissing) {
+        cell.appendChild(el("div",{style:{color:"#e65100",fontWeight:"700",marginTop:"2px"}},ds===today?"本日":"未記入"));
+      }
+      cell.addEventListener("click",function(){
+        if (recs.length===1) { S.detail=recs[0]; render(); }
+        else if (recs.length>1) { S.search=ds; S.adminView="list"; render(); }
+        else if (isPast) {
+          S.form=emptyForm(); S.form.date=ds; S.editMode=false; S.editId=null;
+          S.mode="input"; S.formPage="form"; S.detail=null; render();
+        }
+      });
+      grid.appendChild(cell);
+    })(d);
+  }
+  var prev=el("button",{className:"m-view-btn",style:{padding:"6px 14px",fontSize:"13px"}},"◀ 前月");
+  var next=el("button",{className:"m-view-btn",style:{padding:"6px 14px",fontSize:"13px"}},"次月 ▶");
+  var now=el("button",{className:"m-view-btn",style:{padding:"6px 14px",fontSize:"13px",background:"#8B6A3E"}},"今月");
+  prev.addEventListener("click",function(){ shift(-1); });
+  next.addEventListener("click",function(){ shift(1); });
+  now.addEventListener("click",function(){ S.calMonth=""; render(); });
+  return el("div",{style:{padding:"16px 20px"}},[
+    el("div",{style:{display:"flex",alignItems:"center",gap:"8px",marginBottom:"10px",flexWrap:"wrap"}},[
+      prev, el("b",{style:{fontSize:"18px",margin:"0 6px"}},y+"年"+m+"月"), next, now,
+      el("span",{style:{marginLeft:"auto",fontSize:"12px",color:"#5B7A99"}},"記入済み "+done+"日 ／ 未記入 "+missing+"日（日曜除く）")
+    ]),
+    grid,
+    el("p",{style:{fontSize:"11px",color:"#8899aa",marginTop:"10px"}},"日付をタップ：記入済みは詳細を表示、未記入の日はその日付で新規入力を開始します")
+  ]);
 }
 
 // ─── Form ──────────────────────────────────────────────────────
@@ -523,14 +730,22 @@ function buildForm() {
   function inp(key,field,type,ph){
     var i=el("input",{className:"i-input",type:type||"text"});
     i.value=f[key][field]||""; if(ph) i.placeholder=ph;
+    if (field==="name") i.setAttribute("list","product-list");
     i.addEventListener("input",function(e){ S.form[key][field]=e.target.value; });
     return i;
   }
   function stf(key,field){
-    var i=el("input",{className:"i-input",type:"text",placeholder:"氏名を入力"});
-    i.value=f[key][field]||"";
-    i.addEventListener("input",function(e){ S.form[key][field]=e.target.value; });
-    return i;
+    var sel=el("select",{className:"i-input"});
+    var cur=f[key][field]||"";
+    var names=S.master.staff.slice();
+    if (cur && names.indexOf(cur)<0) names.push(cur); // 名簿にない過去データの名前も表示
+    [""].concat(names).forEach(function(n){
+      var op=el("option",{value:n},n||"選択してください");
+      if (n===cur) op.selected=true;
+      sel.appendChild(op);
+    });
+    sel.addEventListener("change",function(e){ S.form[key][field]=e.target.value; });
+    return sel;
   }
   function batchCard(key,label,color) {
     var b=f[key];
@@ -562,7 +777,8 @@ function buildForm() {
     ]);
   }
   var authorSel=el("select",{className:"i-input"});
-  var authorOpts=["","養父","日高","その他"];
+  var knownAuthors=[""].concat(S.master.staff);
+  var authorOpts=[""].concat(S.master.staff).concat(["その他"]);
   authorOpts.forEach(function(n){
     var op=el("option",{value:n},n||"記入者を選択");
     // 既存データで養父・日高以外の名前が入っている場合も選択状態にする
@@ -570,9 +786,9 @@ function buildForm() {
     authorSel.appendChild(op);
   });
   // 養父・日高以外の値が入っている場合は「その他」と表示し別途テキスト入力
-  var authorOtherWrap = el("div",{style:{marginTop:"8px",display:(f.author&&!["養父","日高",""].includes(f.author))?"block":"none"}});
+  var authorOtherWrap = el("div",{style:{marginTop:"8px",display:(f.author&&!knownAuthors.includes(f.author))?"block":"none"}});
   var authorOtherInput = el("input",{className:"i-input",type:"text",placeholder:"氏名を入力"});
-  authorOtherInput.value = (f.author&&!["養父","日高",""].includes(f.author)) ? f.author : "";
+  authorOtherInput.value = (f.author&&!knownAuthors.includes(f.author)) ? f.author : "";
   authorOtherInput.addEventListener("input",function(e){ S.form.author=e.target.value; });
   authorOtherWrap.appendChild(authorOtherInput);
   authorSel.addEventListener("change",function(e){
@@ -586,7 +802,7 @@ function buildForm() {
     }
   });
   // 初期値が養父・日高以外なら「その他」を選択状態に
-  if(f.author&&!["養父","日高",""].includes(f.author)){
+  if(f.author&&!knownAuthors.includes(f.author)){
     authorSel.value="その他";
   }
   var dateI=el("input",{className:"i-input",type:"date"});
@@ -598,6 +814,39 @@ function buildForm() {
   var otherT=el("textarea",{className:"i-input i-textarea"});
   otherT.value=f.otherNotes; otherT.placeholder="設備の異常、原材料の状況など";
   otherT.addEventListener("input",function(e){ S.form.otherNotes=e.target.value; });
+  // 品名の候補（過去に入力した品名）
+  var prodList=el("datalist",{id:"product-list"});
+  (function(){
+    var seen={};
+    S.records.forEach(function(r){ BATCH_KEYS.forEach(function(k){
+      var n=r[k]&&r[k].name; if(n&&!seen[n]){ seen[n]=1; prodList.appendChild(el("option",{value:n})); }
+    }); });
+  })();
+  // 前回コピー・下書き復元
+  var topBar=el("span");
+  if (!S.editMode) {
+    topBar=el("div",{className:"no-print",style:{marginBottom:"12px"}});
+    var draft=S.draftPending?getDraft():null;
+    if (draft) {
+      var dt=new Date(draft.savedAt);
+      var box=el("div",{style:{background:"#FFF8E1",border:"1.5px solid #FFB300",borderRadius:"12px",padding:"10px 14px",marginBottom:"10px",fontSize:"13px",color:"#5d4037"}});
+      box.appendChild(el("div",{style:{fontWeight:"700",marginBottom:"8px"}},"📝 入力途中の下書きがあります（"+(dt.getMonth()+1)+"/"+dt.getDate()+" "+("0"+dt.getHours()).slice(-2)+":"+("0"+dt.getMinutes()).slice(-2)+"）"));
+      var rb=el("button",{style:{padding:"7px 16px",background:"#1E3A5F",color:"#fff",border:"none",borderRadius:"8px",cursor:"pointer",fontSize:"13px",fontWeight:"700",marginRight:"8px"}},"復元する");
+      rb.addEventListener("click",function(){
+        var nf=Object.assign(emptyForm(),draft.form||{});
+        if(!nf.extraItems) nf.extraItems=[];
+        S.form=nf; S.draftPending=false; render();
+      });
+      var db3=el("button",{style:{padding:"7px 16px",background:"transparent",color:"#8B6A3E",border:"1.5px solid #c8b47a",borderRadius:"8px",cursor:"pointer",fontSize:"13px"}},"破棄する");
+      db3.addEventListener("click",function(){ clearDraft(); S.draftPending=false; render(); });
+      box.appendChild(rb); box.appendChild(db3);
+      topBar.appendChild(box);
+    }
+    var cpBtn=el("button",{style:{padding:"9px 16px",background:"#fff",color:"#1E3A5F",border:"1.5px solid #1E3A5F",borderRadius:"20px",cursor:"pointer",fontSize:"13px",fontWeight:"700"}},"📋 前回の日報から品名・担当者をコピー");
+    cpBtn.addEventListener("click",function(){ copyFromPrevious(); });
+    topBar.appendChild(cpBtn);
+  }
+
   var submitBtn=el("button",{className:"i-submit-btn"},S.editMode?"✏️ 編集内容を確認する　→":"日報を確認する　→");
   submitBtn.addEventListener("click",function(){
     var r=JSON.parse(JSON.stringify(S.form));
@@ -619,6 +868,8 @@ function buildForm() {
         return cb;
       })() : el("span")
     ]),
+    prodList,
+    topBar,
     el("div",{className:"i-meta-row"},[
       el("div",{className:"i-field",style:{flex:"1"}},[el("label",null,"記入者"),authorSel,authorOtherWrap]),
       el("div",{className:"i-field",style:{flex:"1"}},[el("label",null,"製造日"),dateI])
@@ -661,6 +912,7 @@ function buildPreview() {
         S.editMode=false; S.editId=null;
       } else {
         showMsg(msgArea,"✅ 保存しました！管理画面から確認できます",true);
+        clearDraft();
       }
       saveBtn.textContent=isEdit?"✏️ 編集内容を保存する":"💾 Firebaseに保存する（管理画面に反映）";
       saveBtn.disabled=false;
@@ -827,7 +1079,8 @@ function buildAdmin() {
       sideBtn("🔄","最新に更新",function(){ loadRecords(); }),
       sideBtn("📥","CSV出力("+filtered.length+"件)",function(){ dlCSV(filtered); }),
       sideBtn("📂","CSVインポート",function(){ S.showImport=true; render(); }),
-      sideBtn("📋","テンプレート取得",function(){ dlTemplate(); })
+      sideBtn("📋","テンプレート取得",function(){ dlTemplate(); }),
+      sideBtn("👥","担当者名簿",function(){ S.showStaff=true; render(); })
     ]),
     msgArea
   ]);
@@ -848,14 +1101,22 @@ function buildAdmin() {
     });
     return s;
   }
+  var viewToggle=el("div",{style:{marginLeft:"auto",display:"flex",gap:"6px"}});
+  [["list","📋 一覧"],["cal","📅 カレンダー"]].forEach(function(v){
+    var b=el("button",{className:"m-view-btn",style:{padding:"6px 12px",fontSize:"12px",background:S.adminView===v[0]?"#1E3A5F":"#9bb3cc",margin:"0"}},v[1]);
+    b.addEventListener("click",function(){ S.adminView=v[0]; render(); });
+    viewToggle.appendChild(b);
+  });
   var aOpts=[{v:"all",t:"全記入者"}].concat(authors.map(function(a){ return {v:a,t:a}; }));
   var mOpts=[{v:"all",t:"全期間"}].concat(months.map(function(m){ return {v:m,t:m}; }));
   return el("div",{className:"m-root"},[
     sidebar,
     el("div",{className:"m-main"},[
-      el("div",{className:"m-topbar"},[el("h2",{className:"m-page-title"},"日報一覧"),S.loading?el("span",{className:"m-loading-tag"},"読み込み中…"):el("span")]),
-      el("div",{className:"m-filter-row"},[searchI,mkSel(S.filterA,aOpts,function(v){ S.filterA=v; }),mkSel(S.filterM,mOpts,function(v){ S.filterM=v; })]),
-      buildTable()
+      el("div",{className:"m-topbar"},[el("h2",{className:"m-page-title"},"日報一覧"),S.loading?el("span",{className:"m-loading-tag"},"読み込み中…"):el("span"),viewToggle]),
+      S.adminView==="cal" ? buildCalendar() : el("div",null,[
+        el("div",{className:"m-filter-row"},[searchI,mkSel(S.filterA,aOpts,function(v){ S.filterA=v; }),mkSel(S.filterM,mOpts,function(v){ S.filterM=v; })]),
+        buildTable()
+      ])
     ])
   ]);
 }
@@ -1007,15 +1268,26 @@ function buildImportModal() {
 }
 
 // ─── Start ─────────────────────────────────────────────────────
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", function(){
+render(); // 「読み込み中」表示
+document.getElementById("app").addEventListener("input",saveDraftSoon);
+document.getElementById("app").addEventListener("change",saveDraftSoon);
+setInterval(saveDraftSoon,4000); // 写真追加など入力イベントが出ない変更も保存
+
+onAuthStateChanged(auth,function(user){
+  if (user) {
+    S.page="main";
+    var d=getDraft();
+    S.draftPending=!!(d&&d.form&&isFormEmpty());
     render();
-    if (_loggedIn) loadRecords();
-  });
-} else {
-  render();
-  if (_loggedIn) loadRecords();
-}
+    fbLoadMaster().then(function(m){
+      if (m&&Array.isArray(m.staff)&&m.staff.length>0) { S.master.staff=m.staff; if(S.page==="main") render(); }
+    }).catch(function(){});
+    loadRecords();
+  } else {
+    S.page="login"; S.records=[]; S.detail=null; S.mode="input"; S.formPage="form";
+    render();
+  }
+});
 </script>
 </body>
 </html>
