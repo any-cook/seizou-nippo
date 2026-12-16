@@ -492,7 +492,7 @@ function showMsg(container, text, isOk, ms) {
 var S = {
   page: "boot",
   master: {staff: DEFAULT_STAFF.slice(), roles: []},
-  showStaff:false, adminView:"list", calMonth:"", draftPending:false,
+  showStaff:false, adminView:"list", sumMonth:"all", calMonth:"", draftPending:false,
   mode:"input", form:emptyForm(),
   formPage:"form", submitted:null,
   records:[], detail:null,
@@ -704,6 +704,76 @@ function buildStaffModal() {
       el("div",{style:{display:"flex",gap:"8px",margin:"14px 0"}},[addI,addB]),
       el("div",{style:{display:"flex",gap:"8px"}},[cancel,save])
     ])
+  ]);
+}
+
+// ─── 担当者別集計 ───────────────────────────────────────────────
+var FIXED_ROLES = [["upper","上担当"],["lower","下担当"],["ingredient","具材担当"],["seal","シール担当"],["vacuum","真空機担当"],["gutsume","具詰担当"]];
+function calcSummary(records) {
+  var roleNames = FIXED_ROLES.map(function(x){ return x[1]; });
+  var people = {};
+  function hit(name, role, date) {
+    name=(name||"").trim(); if(!name) return;
+    var p = people[name] || (people[name]={name:name, counts:{}, dates:{}, total:0});
+    p.counts[role]=(p.counts[role]||0)+1; p.total++;
+    if (date) p.dates[date]=1;
+    if (roleNames.indexOf(role)<0) roleNames.push(role);
+  }
+  records.forEach(function(r){
+    BATCH_KEYS.forEach(function(k){
+      var b=r[k]; if(!b) return;
+      FIXED_ROLES.forEach(function(fr){ hit(b[fr[0]], fr[1], r.date); });
+      (b.others||[]).forEach(function(o){ hit(o.name, (o.role||"").trim()||"その他", r.date); });
+    });
+  });
+  var rows = Object.keys(people).map(function(n){ var p=people[n]; p.days=Object.keys(p.dates).length; return p; })
+    .sort(function(a,b){ return b.total-a.total || a.name.localeCompare(b.name,"ja"); });
+  return {roles:roleNames, rows:rows};
+}
+function buildSummary() {
+  var months=[...new Set(S.records.map(function(r){ return (r.date||"").slice(0,7); }).filter(Boolean))].sort().reverse();
+  var recs = S.records.filter(function(r){ return S.sumMonth==="all" || (r.date||"").slice(0,7)===S.sumMonth; });
+  var sm = calcSummary(recs);
+  var sel = el("select",{className:"m-select"});
+  [{v:"all",t:"全期間"}].concat(months.map(function(m){ return {v:m,t:m}; })).forEach(function(o){
+    var op=el("option",{value:o.v},o.t); if(o.v===S.sumMonth) op.selected=true; sel.appendChild(op);
+  });
+  sel.addEventListener("change",function(e){ S.sumMonth=e.target.value; render(); });
+  var csvBtn = el("button",{className:"m-view-btn",style:{padding:"7px 14px",fontSize:"12px"}},"📥 集計をCSV出力");
+  csvBtn.addEventListener("click",function(){
+    var head=["担当者","担当日数"].concat(sm.roles).concat(["合計(釜)"]);
+    var lines=[head].concat(sm.rows.map(function(p){
+      return [p.name,p.days].concat(sm.roles.map(function(r){ return p.counts[r]||0; })).concat([p.total]);
+    }));
+    var txt="\uFEFF"+lines.map(function(l){ return l.map(function(v){ return '"'+String(v).replace(/"/g,'""')+'"'; }).join(","); }).join("\n");
+    var url=URL.createObjectURL(new Blob([txt],{type:"text/csv;charset=utf-8;"}));
+    var a=document.createElement("a"); a.href=url; a.download="tantou_shukei_"+(S.sumMonth==="all"?"all":S.sumMonth)+".csv"; a.click(); URL.revokeObjectURL(url);
+  });
+  var maxV=1; sm.rows.forEach(function(p){ sm.roles.forEach(function(r){ if((p.counts[r]||0)>maxV) maxV=p.counts[r]; }); });
+  var th=function(t,extra){ return el("th",{className:"m-th",style:Object.assign({whiteSpace:"nowrap",textAlign:"center"},extra||{})},t); };
+  var thead=el("tr",{style:{background:"#1E3A5F"}},[th("担当者",{textAlign:"left"}),th("担当日数")].concat(sm.roles.map(function(r){ return th(r); })).concat([th("合計（釜）")]));
+  var tbody=el("tbody");
+  sm.rows.forEach(function(p,idx){
+    var tr=el("tr",{style:{background:idx%2===0?"#fff":"#EEF4FB"}});
+    tr.appendChild(el("td",{className:"m-td",style:{fontWeight:"700",whiteSpace:"nowrap"}},p.name));
+    tr.appendChild(el("td",{className:"m-td",style:{textAlign:"center"}},String(p.days)));
+    sm.roles.forEach(function(r){
+      var v=p.counts[r]||0;
+      tr.appendChild(el("td",{className:"m-td",style:{textAlign:"center",color:v?"#0D1B2A":"#ccc",fontWeight:v?"700":"400",background:v?"rgba(30,58,95,"+(0.08+0.3*v/maxV).toFixed(2)+")":"transparent"}},v?String(v):"―"));
+    });
+    tr.appendChild(el("td",{className:"m-td",style:{textAlign:"center",fontWeight:"700",color:"#C0392B"}},String(p.total)));
+    tbody.appendChild(tr);
+  });
+  var body = sm.rows.length===0
+    ? el("div",{className:"m-empty"},S.loading?"読み込み中…":"集計できるデータがありません")
+    : el("div",{className:"m-table-wrap"},[el("table",{className:"m-table"},[el("thead",null,[thead]),tbody])]);
+  return el("div",{style:{padding:"16px 20px"}},[
+    el("div",{style:{display:"flex",alignItems:"center",gap:"10px",marginBottom:"12px",flexWrap:"wrap"}},[
+      el("b",{style:{fontSize:"15px"}},"期間"), sel,
+      el("span",{style:{fontSize:"12px",color:"#5B7A99"}},"対象 "+recs.length+"件"), el("span",{style:{marginLeft:"auto"}},[csvBtn])
+    ]),
+    body,
+    el("p",{style:{fontSize:"11px",color:"#8899aa",marginTop:"10px",lineHeight:"1.6"}},"数字は「その工程を担当した釜の数」です（1日に複数釜担当すれば、その分カウント）。担当日数は、いずれかの工程に入った日数です。「その他の工程」は入力した工程名ごとに列が増えます。")
   ]);
 }
 
@@ -1154,7 +1224,7 @@ function buildAdmin() {
     return s;
   }
   var viewToggle=el("div",{style:{marginLeft:"auto",display:"flex",gap:"6px"}});
-  [["list","📋 一覧"],["cal","📅 カレンダー"]].forEach(function(v){
+  [["list","📋 一覧"],["cal","📅 カレンダー"],["sum","📊 担当者別集計"]].forEach(function(v){
     var b=el("button",{className:"m-view-btn",style:{padding:"6px 12px",fontSize:"12px",background:S.adminView===v[0]?"#1E3A5F":"#9bb3cc",margin:"0"}},v[1]);
     b.addEventListener("click",function(){ S.adminView=v[0]; render(); });
     viewToggle.appendChild(b);
@@ -1165,7 +1235,7 @@ function buildAdmin() {
     sidebar,
     el("div",{className:"m-main"},[
       el("div",{className:"m-topbar"},[el("h2",{className:"m-page-title"},"日報一覧"),S.loading?el("span",{className:"m-loading-tag"},"読み込み中…"):el("span"),viewToggle]),
-      S.adminView==="cal" ? buildCalendar() : el("div",null,[
+      S.adminView==="cal" ? buildCalendar() : S.adminView==="sum" ? buildSummary() : el("div",null,[
         el("div",{className:"m-filter-row"},[searchI,mkSel(S.filterA,aOpts,function(v){ S.filterA=v; }),mkSel(S.filterM,mOpts,function(v){ S.filterM=v; })]),
         buildTable()
       ])
