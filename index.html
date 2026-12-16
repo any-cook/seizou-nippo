@@ -165,6 +165,7 @@ async function fbLoadMaster() {
   var d = await getDoc(doc(db, "settings", "master"));
   return d.exists() ? d.data() : null;
 }
+function masterDoc() { return {staff:S.master.staff, roles:S.master.roles, updatedAt:new Date().toISOString()}; }
 async function fbSaveMaster(m) {
   await setDoc(doc(db, "settings", "master"), m);
 }
@@ -176,7 +177,7 @@ var BATCH_KEYS = ["batch1","batch2","batch3"];
 var BATCH_COLORS = ["#C0392B","#1F618D","#1E8449"];
 
 function emptyBatch() {
-  return {name:"",qty:"",start:"",end:"",upper:"",lower:"",ingredient:"",seal:"",vacuum:"",gutsume:"",gutsumeEnd:"",machineTime:"",notes:""};
+  return {name:"",qty:"",start:"",end:"",upper:"",lower:"",ingredient:"",seal:"",vacuum:"",gutsume:"",gutsumeEnd:"",machineTime:"",others:[],notes:""};
 }
 function emptyForm() {
   return {author:"",date:"",batch1:emptyBatch(),batch2:emptyBatch(),batch3:emptyBatch(),semiProduct:"",
@@ -188,13 +189,24 @@ function emptyForm() {
 
 // ─── CSV ───────────────────────────────────────────────────────
 var CSV_H = ["製造日","記入者","保存日時",
-  "１釜目_品名","１釜目_製造数","１釜目_開始","１釜目_終了","１釜目_上担当","１釜目_下担当","１釜目_具材担当","１釜目_シール担当","１釜目_真空機担当","１釜目_具詰担当","１釜目_具詰終了時間","１釜目_具詰充填機稼働時間","１釜目_備考",
-  "２釜目_品名","２釜目_製造数","２釜目_開始","２釜目_終了","２釜目_上担当","２釜目_下担当","２釜目_具材担当","２釜目_シール担当","２釜目_真空機担当","２釜目_具詰担当","２釜目_具詰終了時間","２釜目_具詰充填機稼働時間","２釜目_備考",
-  "３釜目_品名","３釜目_製造数","３釜目_開始","３釜目_終了","３釜目_上担当","３釜目_下担当","３釜目_具材担当","３釜目_シール担当","３釜目_真空機担当","３釜目_具詰担当","３釜目_具詰終了時間","３釜目_具詰充填機稼働時間","３釜目_備考",
+  "１釜目_品名","１釜目_製造数","１釜目_開始","１釜目_終了","１釜目_上担当","１釜目_下担当","１釜目_具材担当","１釜目_シール担当","１釜目_真空機担当","１釜目_具詰担当","１釜目_具詰終了時間","１釜目_具詰充填機稼働時間","１釜目_その他担当","１釜目_備考",
+  "２釜目_品名","２釜目_製造数","２釜目_開始","２釜目_終了","２釜目_上担当","２釜目_下担当","２釜目_具材担当","２釜目_シール担当","２釜目_真空機担当","２釜目_具詰担当","２釜目_具詰終了時間","２釜目_具詰充填機稼働時間","２釜目_その他担当","２釜目_備考",
+  "３釜目_品名","３釜目_製造数","３釜目_開始","３釜目_終了","３釜目_上担当","３釜目_下担当","３釜目_具材担当","３釜目_シール担当","３釜目_真空機担当","３釜目_具詰担当","３釜目_具詰終了時間","３釜目_具詰充填機稼働時間","３釜目_その他担当","３釜目_備考",
   "半製品","その他"];
 
+// その他担当 <-> CSV文字列（「工程名:氏名」を " / " 区切り）
+function othersToText(arr) {
+  return (arr||[]).filter(function(o){ return o&&(o.role||o.name); }).map(function(o){ return (o.role||"")+":"+(o.name||""); }).join(" / ");
+}
+function parseOthers(t) {
+  if (!t) return [];
+  return t.split(" / ").map(function(x){
+    var i=x.indexOf(":");
+    return i<0 ? {role:"",name:x.trim()} : {role:x.slice(0,i).trim(),name:x.slice(i+1).trim()};
+  }).filter(function(o){ return o.role||o.name; });
+}
 function batchCSV(b) {
-  return [b.name,b.qty,b.start,b.end,b.upper||"",b.lower||"",b.ingredient||"",b.seal||"",b.vacuum||"",b.gutsume||"",b.gutsumeEnd||"",b.machineTime||"",b.notes];
+  return [b.name,b.qty,b.start,b.end,b.upper||"",b.lower||"",b.ingredient||"",b.seal||"",b.vacuum||"",b.gutsume||"",b.gutsumeEnd||"",b.machineTime||"",othersToText(b.others),b.notes];
 }
 function toCSV(records) {
   var rows = records.map(function(r) {
@@ -211,7 +223,10 @@ function dlCSV(records) {
   a.click(); URL.revokeObjectURL(url);
 }
 function dlTemplate() {
-  var ex = '"2026-04-22","山田太郎","","製品A","150kg","08:00","10:00","養父","日高","養父","日高","養父","","","08:00","異常なし","","","","","","","","","","","","","","","","","","","","","","","","","","","",""';
+  var ex = CSV_H.map(function(h){
+    var v={"製造日":"2026-04-22","記入者":"山田太郎","１釜目_品名":"製品A","１釜目_製造数":"150kg","１釜目_開始":"08:00","１釜目_終了":"10:00","１釜目_上担当":"養父","１釜目_下担当":"日高","１釜目_具詰担当":"養父","１釜目_具詰終了時間":"10:30","１釜目_具詰充填機稼働時間":"08:00","１釜目_その他担当":"検品:日高 / 箱詰め:養父","１釜目_備考":"異常なし"};
+    return '"'+(v[h]||"")+'"';
+  }).join(",");
   var blob = new Blob(["\uFEFF"+CSV_H.join(",")+"\n"+ex],{type:"text/csv;charset=utf-8;"});
   var url = URL.createObjectURL(blob);
   var a = document.createElement("a");
@@ -238,9 +253,9 @@ function parseCSV(text) {
       id: Date.now().toString()+"_"+i,
       savedAt: obj["保存日時"]||new Date().toISOString(),
       date:obj["製造日"], author:obj["記入者"]||"",
-      batch1:{name:obj["１釜目_品名"]||"",qty:obj["１釜目_製造数"]||"",start:obj["１釜目_開始"]||"",end:obj["１釜目_終了"]||"",upper:obj["１釜目_上担当"]||"",lower:obj["１釜目_下担当"]||"",ingredient:obj["１釜目_具材担当"]||"",seal:obj["１釜目_シール担当"]||"",vacuum:obj["１釜目_真空機担当"]||"",gutsume:obj["１釜目_具詰担当"]||"",gutsumeEnd:obj["１釜目_具詰終了時間"]||"",machineTime:obj["１釜目_具詰充填機稼働時間"]||"",notes:obj["１釜目_備考"]||""},
-      batch2:{name:obj["２釜目_品名"]||"",qty:obj["２釜目_製造数"]||"",start:obj["２釜目_開始"]||"",end:obj["２釜目_終了"]||"",upper:obj["２釜目_上担当"]||"",lower:obj["２釜目_下担当"]||"",ingredient:obj["２釜目_具材担当"]||"",seal:obj["２釜目_シール担当"]||"",vacuum:obj["２釜目_真空機担当"]||"",gutsume:obj["２釜目_具詰担当"]||"",gutsumeEnd:obj["２釜目_具詰終了時間"]||"",machineTime:obj["２釜目_具詰充填機稼働時間"]||"",notes:obj["２釜目_備考"]||""},
-      batch3:{name:obj["３釜目_品名"]||"",qty:obj["３釜目_製造数"]||"",start:obj["３釜目_開始"]||"",end:obj["３釜目_終了"]||"",upper:obj["３釜目_上担当"]||"",lower:obj["３釜目_下担当"]||"",ingredient:obj["３釜目_具材担当"]||"",seal:obj["３釜目_シール担当"]||"",vacuum:obj["３釜目_真空機担当"]||"",gutsume:obj["３釜目_具詰担当"]||"",gutsumeEnd:obj["３釜目_具詰終了時間"]||"",machineTime:obj["３釜目_具詰充填機稼働時間"]||"",notes:obj["３釜目_備考"]||""},
+      batch1:{name:obj["１釜目_品名"]||"",qty:obj["１釜目_製造数"]||"",start:obj["１釜目_開始"]||"",end:obj["１釜目_終了"]||"",upper:obj["１釜目_上担当"]||"",lower:obj["１釜目_下担当"]||"",ingredient:obj["１釜目_具材担当"]||"",seal:obj["１釜目_シール担当"]||"",vacuum:obj["１釜目_真空機担当"]||"",gutsume:obj["１釜目_具詰担当"]||"",gutsumeEnd:obj["１釜目_具詰終了時間"]||"",machineTime:obj["１釜目_具詰充填機稼働時間"]||"",others:parseOthers(obj["１釜目_その他担当"]),notes:obj["１釜目_備考"]||""},
+      batch2:{name:obj["２釜目_品名"]||"",qty:obj["２釜目_製造数"]||"",start:obj["２釜目_開始"]||"",end:obj["２釜目_終了"]||"",upper:obj["２釜目_上担当"]||"",lower:obj["２釜目_下担当"]||"",ingredient:obj["２釜目_具材担当"]||"",seal:obj["２釜目_シール担当"]||"",vacuum:obj["２釜目_真空機担当"]||"",gutsume:obj["２釜目_具詰担当"]||"",gutsumeEnd:obj["２釜目_具詰終了時間"]||"",machineTime:obj["２釜目_具詰充填機稼働時間"]||"",others:parseOthers(obj["２釜目_その他担当"]),notes:obj["２釜目_備考"]||""},
+      batch3:{name:obj["３釜目_品名"]||"",qty:obj["３釜目_製造数"]||"",start:obj["３釜目_開始"]||"",end:obj["３釜目_終了"]||"",upper:obj["３釜目_上担当"]||"",lower:obj["３釜目_下担当"]||"",ingredient:obj["３釜目_具材担当"]||"",seal:obj["３釜目_シール担当"]||"",vacuum:obj["３釜目_真空機担当"]||"",gutsume:obj["３釜目_具詰担当"]||"",gutsumeEnd:obj["３釜目_具詰終了時間"]||"",machineTime:obj["３釜目_具詰充填機稼働時間"]||"",others:parseOthers(obj["３釜目_その他担当"]),notes:obj["３釜目_備考"]||""},
       semiProduct:obj["半製品"]||"", otherNotes:obj["その他"]||""
     });
   }
@@ -476,7 +491,7 @@ function showMsg(container, text, isOk, ms) {
 // ─── State ─────────────────────────────────────────────────────
 var S = {
   page: "boot",
-  master: {staff: DEFAULT_STAFF.slice()},
+  master: {staff: DEFAULT_STAFF.slice(), roles: []},
   showStaff:false, adminView:"list", calMonth:"", draftPending:false,
   mode:"input", form:emptyForm(),
   formPage:"form", submitted:null,
@@ -613,22 +628,33 @@ function collectStaffNames(r) {
   BATCH_KEYS.forEach(function(k){
     var b=r[k]||{};
     ["upper","lower","ingredient","seal","vacuum","gutsume"].forEach(function(f){ add(b[f]); });
+    (b.others||[]).forEach(function(o){ add(o.name); });
   });
   return names;
+}
+function collectRoles(r) {
+  var roles=[];
+  BATCH_KEYS.forEach(function(k){ ((r[k]||{}).others||[]).forEach(function(o){
+    var v=(o.role||"").trim(); if(v&&roles.indexOf(v)<0) roles.push(v);
+  }); });
+  return roles;
 }
 function trimStaffFields(r) {
   if (r.author) r.author=r.author.trim();
   BATCH_KEYS.forEach(function(k){
     var b=r[k]; if(!b) return;
     ["upper","lower","ingredient","seal","vacuum","gutsume"].forEach(function(f){ if(b[f]) b[f]=b[f].trim(); });
+    b.others=(b.others||[]).map(function(o){ return {role:(o.role||"").trim(),name:(o.name||"").trim()}; })
+      .filter(function(o){ return o.role||o.name; });
   });
 }
 function registerNewStaff(r) {
   var added = collectStaffNames(r).filter(function(n){ return S.master.staff.indexOf(n)<0; });
-  if (added.length===0) return;
-  var list = S.master.staff.concat(added);
-  S.master.staff = list;
-  fbSaveMaster({staff:list, updatedAt:new Date().toISOString()}).catch(function(){});
+  var addedRoles = collectRoles(r).filter(function(n){ return S.master.roles.indexOf(n)<0; });
+  if (added.length===0 && addedRoles.length===0) return;
+  S.master.staff = S.master.staff.concat(added);
+  S.master.roles = S.master.roles.concat(addedRoles);
+  fbSaveMaster(masterDoc()).catch(function(){});
 }
 
 // ─── 担当者名簿の編集モーダル ───────────────────────────────────
@@ -663,10 +689,11 @@ function buildStaffModal() {
   var save = el("button",{style:{flex:"1",padding:"10px 0",background:"#1b5e20",color:"#fff",border:"none",borderRadius:"8px",cursor:"pointer",fontSize:"13px",fontWeight:"700"}},"保存する");
   save.addEventListener("click",function(){
     save.disabled=true; save.textContent="保存中…";
-    fbSaveMaster({staff:list, updatedAt:new Date().toISOString()}).then(function(){
+    var oldStaff=S.master.staff; S.master.staff=list;
+    fbSaveMaster(masterDoc()).then(function(){
       S.master.staff=list; S.showStaff=false; render();
     }).catch(function(e){
-      showMsg(msg,"保存失敗: "+e.message,false); save.disabled=false; save.textContent="保存する";
+      S.master.staff=oldStaff; showMsg(msg,"保存失敗: "+e.message,false); save.disabled=false; save.textContent="保存する";
     });
   });
   return el("div",{className:"modal-overlay"},[
@@ -766,6 +793,27 @@ function buildForm() {
     i.addEventListener("input",function(e){ S.form[key][field]=e.target.value; });
     return i;
   }
+  function othersBlock(key) {
+    var b=f[key]; if(!b.others) b.others=[];
+    var box=el("div",{style:{marginTop:"10px",paddingTop:"10px",borderTop:"1px dashed #d8c89a"}});
+    box.appendChild(el("div",{style:{fontSize:"12px",fontWeight:"700",color:"#8B6A3E",marginBottom:"6px"}},"その他の工程・担当（工程名と氏名を自由に追加。次回から候補に出ます）"));
+    b.others.forEach(function(o,idx){
+      var role=el("input",{className:"i-input",type:"text",placeholder:"工程名（例：検品）",list:"role-list",autocomplete:"off"});
+      role.value=o.role||"";
+      role.addEventListener("input",function(e){ S.form[key].others[idx].role=e.target.value; });
+      var nm=el("input",{className:"i-input",type:"text",placeholder:"担当者名",list:"staff-list",autocomplete:"off"});
+      nm.value=o.name||"";
+      nm.addEventListener("input",function(e){ S.form[key].others[idx].name=e.target.value; });
+      var del=el("button",{style:{padding:"0 12px",background:"#fdecea",color:"#c62828",border:"1px solid #e57373",borderRadius:"8px",cursor:"pointer",fontSize:"12px",flex:"none"}},"✕");
+      del.addEventListener("click",function(){ S.form[key].others.splice(idx,1); render(); });
+      box.appendChild(el("div",{style:{display:"flex",gap:"6px",marginBottom:"6px"}},[
+        el("div",{style:{flex:"1"}},[role]),el("div",{style:{flex:"1"}},[nm]),del]));
+    });
+    var add=el("button",{style:{padding:"7px 14px",background:"#fff",color:"#1E3A5F",border:"1.5px dashed #1E3A5F",borderRadius:"8px",cursor:"pointer",fontSize:"13px",fontWeight:"700"}},"＋ 担当を追加");
+    add.addEventListener("click",function(){ S.form[key].others.push({role:"",name:""}); render(); });
+    box.appendChild(add);
+    return box;
+  }
   function batchCard(key,label,color) {
     var b=f[key];
     var notesT=el("textarea",{className:"i-input i-textarea"});
@@ -780,7 +828,7 @@ function buildForm() {
         fld("終了時間",inp(key,"end","time",""))
       ]),
       el("div",{className:"staff-section"},[
-        el("div",{className:"staff-title"},"🔧 具詰充填機　担当者"),
+        el("div",{className:"staff-title"},"🔧 各工程担当者"),
         el("div",{className:"i-grid2"},[
           fld("上担当者",stf(key,"upper")),
           fld("下担当者",stf(key,"lower")),
@@ -790,7 +838,8 @@ function buildForm() {
           fld("具詰担当者",stf(key,"gutsume")),
           fld("具詰終了時間",inp(key,"gutsumeEnd","time","")),
           fld("具詰充填機稼働時間",inp(key,"machineTime","time",""))
-        ])
+        ]),
+        othersBlock(key)
       ]),
       fld("製造時、気が付いた点",notesT)
     ]);
@@ -816,6 +865,8 @@ function buildForm() {
       var n=r[k]&&r[k].name; if(n&&!seen[n]){ seen[n]=1; prodList.appendChild(el("option",{value:n})); }
     }); });
   })();
+  var roleList=el("datalist",{id:"role-list"});
+  S.master.roles.forEach(function(n){ roleList.appendChild(el("option",{value:n})); });
   var staffList=el("datalist",{id:"staff-list"});
   S.master.staff.forEach(function(n){ staffList.appendChild(el("option",{value:n})); });
   // 前回コピー・下書き復元
@@ -866,6 +917,7 @@ function buildForm() {
     ]),
     prodList,
     staffList,
+    roleList,
     topBar,
     el("div",{className:"i-meta-row"},[
       el("div",{className:"i-field",style:{flex:"1"}},[el("label",null,"記入者"),authorSel,authorOtherWrap]),
@@ -895,8 +947,9 @@ function buildPreview() {
         pvRow("品名",b.name),pvRow("製造数",b.qty),pvRow("開始時間",b.start),pvRow("終了時間",b.end),
         pvRow("上担当者",b.upper),pvRow("下担当者",b.lower),pvRow("具材担当者",b.ingredient),
         pvRow("シール担当者",b.seal),pvRow("真空機担当者",b.vacuum),pvRow("具詰担当者",b.gutsume),pvRow("具詰終了時間",b.gutsumeEnd),pvRow("具詰充填機稼働時間",b.machineTime),
+        ].concat((b.others||[]).map(function(o){ return pvRow(o.role||"その他担当",o.name); })).concat([
         pvRow("気が付いた点",b.notes)
-      ])])
+      ]))])
     ]);
   }
   var isEdit = S.editMode;
@@ -1163,7 +1216,7 @@ function buildDetail() {
           dRow("上担当者",b.upper),dRow("下担当者",b.lower),dRow("具材担当者",b.ingredient),
           dRow("シール担当者",b.seal),dRow("真空機担当者",b.vacuum),dRow("具詰担当者",b.gutsume),dRow("具詰終了時間",b.gutsumeEnd),dRow("具詰充填機稼働時間",b.machineTime),
           dRow("気が付いた点",b.notes)
-        ])
+        ].slice(0,-1).concat((b.others||[]).map(function(o){ return dRow(o.role||"その他担当",o.name); })).concat([dRow("気が付いた点",b.notes)]))
       ])
     ]);
   });
@@ -1279,7 +1332,11 @@ onAuthStateChanged(auth,function(user){
     S.draftPending=!!(d&&d.form&&isFormEmpty());
     render();
     fbLoadMaster().then(function(m){
-      if (m&&Array.isArray(m.staff)&&m.staff.length>0) { S.master.staff=m.staff; if(S.page==="main") render(); }
+      if (m) {
+        if (Array.isArray(m.staff)&&m.staff.length>0) S.master.staff=m.staff;
+        if (Array.isArray(m.roles)) S.master.roles=m.roles;
+        if(S.page==="main") render();
+      }
     }).catch(function(){});
     loadRecords();
   } else {
