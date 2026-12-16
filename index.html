@@ -605,6 +605,32 @@ function copyFromPrevious() {
   else fbLoad().then(function(d){ S.records=d; go(d); }).catch(function(e){ alert("読み込み失敗: "+e.message); });
 }
 
+// ─── 入力された氏名を名簿へ自動登録 ─────────────────────────────
+function collectStaffNames(r) {
+  var names = [];
+  function add(v){ v=(v||"").trim(); if(v && v!=="その他" && names.indexOf(v)<0) names.push(v); }
+  add(r.author);
+  BATCH_KEYS.forEach(function(k){
+    var b=r[k]||{};
+    ["upper","lower","ingredient","seal","vacuum","gutsume"].forEach(function(f){ add(b[f]); });
+  });
+  return names;
+}
+function trimStaffFields(r) {
+  if (r.author) r.author=r.author.trim();
+  BATCH_KEYS.forEach(function(k){
+    var b=r[k]; if(!b) return;
+    ["upper","lower","ingredient","seal","vacuum","gutsume"].forEach(function(f){ if(b[f]) b[f]=b[f].trim(); });
+  });
+}
+function registerNewStaff(r) {
+  var added = collectStaffNames(r).filter(function(n){ return S.master.staff.indexOf(n)<0; });
+  if (added.length===0) return;
+  var list = S.master.staff.concat(added);
+  S.master.staff = list;
+  fbSaveMaster({staff:list, updatedAt:new Date().toISOString()}).catch(function(){});
+}
+
 // ─── 担当者名簿の編集モーダル ───────────────────────────────────
 function buildStaffModal() {
   var list = S.master.staff.slice();
@@ -735,17 +761,10 @@ function buildForm() {
     return i;
   }
   function stf(key,field){
-    var sel=el("select",{className:"i-input"});
-    var cur=f[key][field]||"";
-    var names=S.master.staff.slice();
-    if (cur && names.indexOf(cur)<0) names.push(cur); // 名簿にない過去データの名前も表示
-    [""].concat(names).forEach(function(n){
-      var op=el("option",{value:n},n||"選択してください");
-      if (n===cur) op.selected=true;
-      sel.appendChild(op);
-    });
-    sel.addEventListener("change",function(e){ S.form[key][field]=e.target.value; });
-    return sel;
+    var i=el("input",{className:"i-input",type:"text",placeholder:"氏名を入力（候補から選べます）",list:"staff-list",autocomplete:"off"});
+    i.value=f[key][field]||"";
+    i.addEventListener("input",function(e){ S.form[key][field]=e.target.value; });
+    return i;
   }
   function batchCard(key,label,color) {
     var b=f[key];
@@ -776,35 +795,10 @@ function buildForm() {
       fld("製造時、気が付いた点",notesT)
     ]);
   }
-  var authorSel=el("select",{className:"i-input"});
-  var knownAuthors=[""].concat(S.master.staff);
-  var authorOpts=[""].concat(S.master.staff).concat(["その他"]);
-  authorOpts.forEach(function(n){
-    var op=el("option",{value:n},n||"記入者を選択");
-    // 既存データで養父・日高以外の名前が入っている場合も選択状態にする
-    if(f.author===n) op.selected=true;
-    authorSel.appendChild(op);
-  });
-  // 養父・日高以外の値が入っている場合は「その他」と表示し別途テキスト入力
-  var authorOtherWrap = el("div",{style:{marginTop:"8px",display:(f.author&&!knownAuthors.includes(f.author))?"block":"none"}});
-  var authorOtherInput = el("input",{className:"i-input",type:"text",placeholder:"氏名を入力"});
-  authorOtherInput.value = (f.author&&!knownAuthors.includes(f.author)) ? f.author : "";
-  authorOtherInput.addEventListener("input",function(e){ S.form.author=e.target.value; });
-  authorOtherWrap.appendChild(authorOtherInput);
-  authorSel.addEventListener("change",function(e){
-    if(e.target.value==="その他"){
-      S.form.author="";
-      authorOtherWrap.style.display="block";
-      authorOtherInput.focus();
-    } else {
-      S.form.author=e.target.value;
-      authorOtherWrap.style.display="none";
-    }
-  });
-  // 初期値が養父・日高以外なら「その他」を選択状態に
-  if(f.author&&!knownAuthors.includes(f.author)){
-    authorSel.value="その他";
-  }
+  var authorSel=el("input",{className:"i-input",type:"text",placeholder:"氏名を入力（候補から選べます）",list:"staff-list",autocomplete:"off"});
+  authorSel.value=f.author||"";
+  authorSel.addEventListener("input",function(e){ S.form.author=e.target.value; });
+  var authorOtherWrap=el("span");
   var dateI=el("input",{className:"i-input",type:"date"});
   dateI.value=f.date;
   dateI.addEventListener("input",function(e){ S.form.date=e.target.value; });
@@ -822,6 +816,8 @@ function buildForm() {
       var n=r[k]&&r[k].name; if(n&&!seen[n]){ seen[n]=1; prodList.appendChild(el("option",{value:n})); }
     }); });
   })();
+  var staffList=el("datalist",{id:"staff-list"});
+  S.master.staff.forEach(function(n){ staffList.appendChild(el("option",{value:n})); });
   // 前回コピー・下書き復元
   var topBar=el("span");
   if (!S.editMode) {
@@ -869,6 +865,7 @@ function buildForm() {
       })() : el("span")
     ]),
     prodList,
+    staffList,
     topBar,
     el("div",{className:"i-meta-row"},[
       el("div",{className:"i-field",style:{flex:"1"}},[el("label",null,"記入者"),authorSel,authorOtherWrap]),
@@ -906,7 +903,9 @@ function buildPreview() {
   var saveBtn=el("button",{className:"i-save-btn"},isEdit?"✏️ 編集内容を保存する":"💾 Firebaseに保存する（管理画面に反映）");
   saveBtn.addEventListener("click",function(){
     saveBtn.textContent="保存中…"; saveBtn.disabled=true;
+    trimStaffFields(r);
     fbSave(r).then(function(){
+      registerNewStaff(r);
       if (isEdit) {
         showMsg(msgArea,"✅ 編集内容を保存しました！",true);
         S.editMode=false; S.editId=null;
